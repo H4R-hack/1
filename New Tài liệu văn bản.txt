@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mã hóa / Giải mã file (AES‑GCM, PBKDF2) – Client‑side</title>
+  <style>
+    body {font-family: system-ui; background:#0f172a; color:#e5e7eb; margin:0; padding:20px;}
+    .card{background:#111827; padding:20px; border-radius:12px;}
+    input,button{padding:10px; border-radius:8px; border:none; margin-top:8px;}
+    .btn{cursor:pointer; background:#22c55e; color:#fff; font-weight:bold;}
+    .drop{border:2px dashed #94a3b8; padding:20px; border-radius:12px; text-align:center; margin-top:10px;}
+    .muted{color:#94a3b8; font-size:14px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🔐 Mã hóa / Giải mã file TXT & LUA</h1>
+    <p class="muted">Chỉ hỗ trợ file <b>.txt</b> và <b>.lua</b>. Tất cả xử lý đều chạy trên trình duyệt của bạn.</p>
+
+    <label>Chọn file</label>
+    <input type="file" id="pick" accept=".txt,.lua" />
+    <div id="fileInfo" class="muted"></div>
+
+    <label>Mật khẩu</label>
+    <input id="password" type="password" placeholder="Nhập mật khẩu" />
+
+    <div>
+      <button class="btn" id="encryptBtn">Mã hóa</button>
+      <button class="btn" id="decryptBtn">Giải mã</button>
+    </div>
+
+    <p id="status" class="muted"></p>
+  </div>
+
+<script>
+const fileInput = document.getElementById('pick');
+const fileInfo = document.getElementById('fileInfo');
+const statusEl = document.getElementById('status');
+
+let currentFile = null;
+fileInput.onchange = (e)=>{
+  const f = e.target.files[0];
+  if(!f) return;
+  if(!f.name.endsWith('.txt') && !f.name.endsWith('.lua')){
+    statusEl.textContent = '❌ Chỉ được chọn file .txt hoặc .lua';
+    fileInput.value = '';
+    return;
+  }
+  currentFile = f;
+  fileInfo.textContent = `Đã chọn: ${f.name}`;
+};
+
+async function deriveKey(password, salt){
+  const enc = new TextEncoder();
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(password), {name:'PBKDF2'}, false, ['deriveKey']);
+  return await crypto.subtle.deriveKey(
+    {name:'PBKDF2', salt, iterations:200000, hash:'SHA-256'},
+    keyMaterial,
+    {name:'AES-GCM', length:256},
+    false,
+    ['encrypt','decrypt']
+  );
+}
+
+function downloadBlob(blob, filename){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 2000);
+}
+
+async function encryptFile(){
+  if(!currentFile) return statusEl.textContent = '❌ Chưa chọn file';
+  if(!password.value) return statusEl.textContent = '❌ Chưa nhập mật khẩu';
+
+  const data = new Uint8Array(await currentFile.arrayBuffer());
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(password.value, salt);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, data));
+
+  const out = new Uint8Array(salt.length + iv.length + ct.length);
+  out.set(salt,0); out.set(iv,salt.length); out.set(ct,salt.length+iv.length);
+
+  downloadBlob(new Blob([out]), currentFile.name + '.enc');
+  statusEl.textContent = '✅ Đã mã hóa file';
+}
+
+async function decryptFile(){
+  if(!currentFile) return statusEl.textContent = '❌ Chưa chọn file';
+  if(!password.value) return statusEl.textContent = '❌ Chưa nhập mật khẩu';
+
+  const buf = new Uint8Array(await currentFile.arrayBuffer());
+  const salt = buf.slice(0,16);
+  const iv = buf.slice(16,28);
+  const ct = buf.slice(28);
+  try{
+    const key = await deriveKey(password.value, salt);
+    const pt = new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM', iv}, key, ct));
+    downloadBlob(new Blob([pt]), currentFile.name.replace(/\.enc$/,''));
+    statusEl.textContent = '✅ Giải mã thành công';
+  }catch(e){
+    statusEl.textContent = '❌ Sai mật khẩu hoặc file hỏng';
+  }
+}
+
+document.getElementById('encryptBtn').onclick = encryptFile;
+document.getElementById('decryptBtn').onclick = decryptFile;
+</script>
+</body>
+</html>
+
